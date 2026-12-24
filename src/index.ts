@@ -401,21 +401,24 @@ function tmuxExecSilent(args: string[]): boolean {
  * tmux session. Centralised (and exported for tests) so every create path
  * — auto-named, explicit-name, adopt — stays in sync instead of drifting.
  *
- * Mouse mode is deliberately left **off**. With `mouse on`, the browser
- * terminal (ttyd/xterm.js) hands every drag to tmux, which drops the pane
- * into copy-mode — the user sees the "SCROLL MODE — press Esc or q" banner,
- * the drag does not visibly highlight, and a mouse copy/paste is impossible
- * without holding Shift. With `mouse off`, xterm.js owns the mouse at the
- * shell prompt: a plain click-drag does a native selection that copies with
- * Cmd/Ctrl+C and pastes with the browser — the iTerm2-style behaviour users
- * expect. tmux still forwards the mouse to a full-screen pane app that
- * requests it (claude, vim, htop, less), so those keep their own click and
- * wheel scroll. Users who specifically want tmux's own wheel-scroll-into-
- * history back can flip it per session via `toggleMouse()`.
+ * Mouse mode is turned **on** (BOFF-33911). The web terminal is xterm.js in
+ * ttyd, and tmux draws into xterm's alternate screen, which has no
+ * scrollback of its own. With `mouse off`, xterm.js turns each mouse-wheel
+ * notch into an Up/Down arrow key, so the wheel walked shell history (one
+ * Enter away from re-running an old command) and the session's earlier
+ * output could not be reached at all. With `mouse on`, the wheel enters
+ * tmux copy-mode and scrolls tmux's own history, leaving it again at the
+ * bottom (`copy-mode -e`, tmux's default wheel binding).
  *
- * The OSC-52 clipboard bridge, the copy-mode drag-end bindings, and the
- * scroll-mode banner only take effect once mouse mode is toggled on, but we
- * configure them here (idempotently) so that path stays ergonomic too.
+ * Text selection stays a normal browser selection: the agent's terminal
+ * page helper (vibecontrols-agent, same ticket) turns a plain drag into an
+ * xterm.js selection that copies with Ctrl+C / Cmd+C. Agents without that helper need Shift+drag (Option+drag
+ * on macOS) to select in the browser; the wheel works either way.
+ *
+ * The OSC-52 clipboard bridge and the copy-mode drag-end bindings make a
+ * selection made inside tmux (copy-mode keys, or a drag on a client without
+ * the page helper) reach the browser clipboard, which the page helper accepts, and the scroll-mode banner tells
+ * the user how to get back to typing.
  *
  * `exec` is injectable so tests can capture the issued commands; it defaults
  * to the real (non-throwing) tmux runner.
@@ -424,13 +427,13 @@ export function applyTmuxSessionDefaults(
   sessionName: string,
   exec: (args: string[]) => boolean = tmuxExecSilent,
 ): void {
-  // Native browser selection by default — see the doc comment for rationale.
-  exec(["set", "-t", sessionName, "mouse", "off"]);
+  // Wheel scrolls tmux history — see the doc comment for rationale.
+  exec(["set", "-t", sessionName, "mouse", "on"]);
 
-  // Clipboard / copy-paste ergonomics for the mouse-on path (iTerm2-style).
+  // Clipboard / copy-paste ergonomics for selections made inside tmux.
   //
-  // When a user toggles `mouse on`, dragging selects in tmux copy-mode rather
-  // than the browser's native selection. To make that selection usable as a
+  // A drag on a client without the page helper selects in tmux
+  // copy-mode rather than in the browser. To make that selection usable as a
   // copy — and to stop the drag from leaving the pane "stuck" in copy-mode —
   // we (a) turn on tmux's OSC-52 clipboard bridge so a copy reaches the
   // browser clipboard through ttyd, and (b) bind mouse-drag-end (both vi and
@@ -482,6 +485,28 @@ export function applyTmuxSessionDefaults(
     "pane-mode-changed",
     'if -F "#{pane_in_mode}" "set-option -w pane-border-status top" "set-option -w pane-border-status off"',
   ]);
+}
+
+/**
+ * Read the mouse mode tmux actually applies to a session, including a value
+ * inherited from the global options. `show-options -t <s> -v mouse` prints
+ * nothing when the session has no value of its own, which used to be read as
+ * "off" even when the global option was on.
+ *
+ * `exec` is injectable for tests; it defaults to the real tmux runner.
+ */
+export function readTmuxMouse(
+  sessionName: string,
+  exec: (args: string[]) => string = tmuxExec,
+): boolean {
+  try {
+    return (
+      exec(["display-message", "-p", "-t", sessionName, "#{mouse}"]).trim() ===
+      "1"
+    );
+  } catch {
+    return false;
+  }
 }
 
 /**
@@ -1074,21 +1099,14 @@ class TmuxSessionProvider implements SessionProvider {
     const session = await this.requireSession(sessionId);
     const tmuxName = this.getTmuxName(session);
 
-    // Read current mouse setting
-    let mouseOn: boolean;
-    try {
-      const value = tmuxExec(["show-options", "-t", tmuxName, "-v", "mouse"]);
-      mouseOn = value.trim() === "on";
-    } catch {
-      // Default to off if we can't read
-      mouseOn = false;
-    }
-
-    const newState = mouseOn ? "off" : "on";
+    const newState = readTmuxMouse(tmuxName) ? "off" : "on";
     tmuxExecSilent(["set", "-t", tmuxName, "mouse", newState]);
 
-    this.log.debug("Toggled mouse", { sessionId, mouse: newState });
-    return newState === "on";
+    // Report what tmux now has rather than what was asked for, so a failed
+    // `set` is not shown as success.
+    const mouseOn = readTmuxMouse(tmuxName);
+    this.log.debug("Toggled mouse", { sessionId, mouse: mouseOn });
+    return mouseOn;
   }
 
   async getTerminationStatus(
