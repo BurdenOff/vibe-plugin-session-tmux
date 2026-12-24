@@ -1,41 +1,34 @@
 import { describe, expect, it } from "bun:test";
 
-import { applyTmuxSessionDefaults } from "../src/index";
+import { applyTmuxSessionDefaults, readTmuxMouse } from "../src/index";
 
 /**
- * Regression coverage for the browser-terminal mouse fix.
+ * Regression coverage for the browser-terminal mouse defaults.
  *
- * Sessions used to be created with `mouse on`, which routed every drag in the
- * ttyd/xterm.js web terminal into tmux copy-mode ("SCROLL MODE — press Esc or
- * q") instead of letting the browser do a native click-drag selection +
- * copy/paste. `applyTmuxSessionDefaults` now sets `mouse off` so the web
- * terminal behaves like a real terminal (iTerm2-style). These tests lock that
- * in at the command level (no tmux required) and, when a real tmux is present,
- * assert the option actually lands as `off`.
+ * BOFF-33911: with `mouse off`, the ttyd/xterm.js web terminal turned every
+ * mouse-wheel notch into an Up-arrow key (tmux runs in xterm's alternate
+ * screen, which has no scrollback), so the wheel recalled old commands into
+ * the prompt and earlier output was unreachable. Sessions now start with
+ * `mouse on` so the wheel scrolls tmux history; the agent's terminal page
+ * helper keeps a plain drag as a browser selection. These tests lock that in
+ * at the command level (no tmux required) and, when a real tmux is present,
+ * assert the option actually lands as `on`.
  */
 describe("applyTmuxSessionDefaults", () => {
-  it("disables tmux mouse mode so the browser owns selection", () => {
+  it("turns tmux mouse mode on so the wheel scrolls tmux history", () => {
     const calls: string[][] = [];
     applyTmuxSessionDefaults("vibe-deadbeef", (args) => {
       calls.push(args);
       return true;
     });
 
-    // The decisive command for the bug: mouse must be turned OFF.
-    expect(calls).toContainEqual([
-      "set",
-      "-t",
-      "vibe-deadbeef",
-      "mouse",
-      "off",
-    ]);
-    // It must never re-enable mouse mode as a default.
+    expect(calls).toContainEqual(["set", "-t", "vibe-deadbeef", "mouse", "on"]);
     expect(calls).not.toContainEqual([
       "set",
       "-t",
       "vibe-deadbeef",
       "mouse",
-      "on",
+      "off",
     ]);
   });
 
@@ -90,7 +83,7 @@ describe("applyTmuxSessionDefaults", () => {
       .exitCode === 0;
 
   it.skipIf(!tmuxAvailable)(
-    "results in `mouse off` on a live tmux session",
+    "results in `mouse on` on a live tmux session",
     () => {
       const session = `vibetest${process.pid}`;
       // Dedicated socket NAME (not a path) so `-L` keeps us off a developer's
@@ -107,10 +100,40 @@ describe("applyTmuxSessionDefaults", () => {
         const mouse = t(["show-options", "-t", session, "-v", "mouse"])
           .stdout.toString()
           .trim();
-        expect(mouse).toBe("off");
+        expect(mouse).toBe("on");
+        expect(
+          readTmuxMouse(session, (args) => t(args).stdout.toString()),
+        ).toBe(true);
       } finally {
         t(["kill-server"]);
       }
     },
   );
+});
+
+describe("readTmuxMouse", () => {
+  it("reads the effective value through a format, not the session-only option", () => {
+    const calls: string[][] = [];
+    const on = readTmuxMouse("vibe-x", (args) => {
+      calls.push(args);
+      return "1\n";
+    });
+    expect(on).toBe(true);
+    expect(calls[0]).toEqual([
+      "display-message",
+      "-p",
+      "-t",
+      "vibe-x",
+      "#{mouse}",
+    ]);
+    expect(readTmuxMouse("vibe-x", () => "0")).toBe(false);
+  });
+
+  it("treats an unreadable session as mouse off", () => {
+    expect(
+      readTmuxMouse("vibe-gone", () => {
+        throw new Error("no such session");
+      }),
+    ).toBe(false);
+  });
 });
