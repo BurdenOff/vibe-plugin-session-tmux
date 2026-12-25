@@ -2056,9 +2056,39 @@ function tmuxManualInstall(): string {
     : "sudo apt-get install -y tmux";
 }
 
-function createPrereqsRoutes() {
+/**
+ * Why this provider cannot run on `platform`, or null when it can. tmux is a
+ * POSIX program with no Windows build, so on Windows the prerequisites are
+ * reported as unsupported instead of as an apt-get command that cannot work
+ * there (BOFF-33914).
+ */
+export function unsupportedPlatformReason(
+  platform: NodeJS.Platform = process.platform,
+): string | null {
+  if (platform !== "win32") return null;
+  return "tmux does not run on Windows. Use the WezTerm session provider (@vibecontrols/vibe-plugin-session-wezterm), which the agent installs on Windows, or the plain Terminal provider, and remove this plugin with: vibe plugin remove @vibecontrols/vibe-plugin-session-tmux";
+}
+
+export function createPrereqsRoutes(
+  platform: NodeJS.Platform = process.platform,
+) {
+  const unsupported = unsupportedPlatformReason(platform);
   return new Elysia({ prefix: "/prereqs" })
     .get("/status", () => {
+      if (unsupported) {
+        return {
+          satisfied: false,
+          unsupportedPlatform: true,
+          missing: [
+            {
+              name: "tmux",
+              kind: "binary" as const,
+              requiresSudo: false,
+              reason: unsupported,
+            },
+          ],
+        };
+      }
       // ttyd is resolvable from the provider-managed cache (absolute path,
       // immune to the Bun.which PATH snapshot) or PATH. tmux is PATH-only —
       // it's package-manager-installed, never auto-downloaded by this plugin.
@@ -2078,6 +2108,15 @@ function createPrereqsRoutes() {
       return { satisfied: missing.length === 0, missing };
     })
     .post("/install", async () => {
+      if (unsupported) {
+        return {
+          ok: false,
+          unsupportedPlatform: true,
+          installed: [],
+          pendingSudo: [],
+          errors: [unsupported],
+        };
+      }
       const installed: string[] = [];
       const pendingSudo: Array<{
         name: string;

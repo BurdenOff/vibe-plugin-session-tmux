@@ -14,6 +14,13 @@ Or install globally alongside the agent:
 npm install -g @vibecontrols/vibe-plugin-session-tmux
 ```
 
+## Supported platforms
+
+Linux and macOS. tmux has no Windows build, so the package declares
+`"os": ["linux", "darwin"]` and the agent refuses to load it on Windows with a
+message that names the WezTerm provider instead. On Windows, sessions run on
+`@vibecontrols/vibe-plugin-session-wezterm`, which the agent installs by default.
+
 ## Features
 
 - **Tmux Sessions** -- Create, manage, and destroy tmux terminal sessions
