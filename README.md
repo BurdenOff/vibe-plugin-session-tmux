@@ -28,25 +28,27 @@ message that names the WezTerm provider instead. On Windows, sessions run on
 - **Session Lifecycle** -- Full lifecycle management with health checks
 - **Command Execution** -- Run commands in existing tmux sessions
 - **Terminal Capture** -- Capture terminal output from running sessions
+- **Session Recording** -- Stream a pane's raw output for VibeControls session recordings (`tmux pipe-pane -O`: output only, never keystrokes; no extra client is attached, so the window size does not change). The active pane of the session is recorded.
 - **Port Management** -- Automatic free port allocation for ttyd instances
 
 ## Provider Interface
 
 This plugin registers a `session` provider with the following capabilities:
 
-| Method                 | Description                                           |
-| ---------------------- | ----------------------------------------------------- |
-| `create(config)`       | Create a new tmux session with optional ttyd terminal |
-| `get(id)`              | Get session info by ID                                |
-| `list()`               | List all managed sessions                             |
-| `terminate(id)`        | Kill a tmux session and its ttyd process              |
-| `execute(id, command)` | Send a command to a tmux session                      |
-| `capture(id)`          | Capture current terminal output                       |
-| `startTerminal(id)`    | Start a ttyd web terminal for a session               |
-| `stopTerminal(id)`     | Stop the ttyd process for a session                   |
-| `healthCheck()`        | Check tmux and ttyd health                            |
-| `getSystemSessions()`  | List all system tmux sessions                         |
-| `getSystemTerminals()` | List all running ttyd processes                       |
+| Method                            | Description                                           |
+| --------------------------------- | ----------------------------------------------------- |
+| `create(config)`                  | Create a new tmux session with optional ttyd terminal |
+| `get(id)`                         | Get session info by ID                                |
+| `list()`                          | List all managed sessions                             |
+| `terminate(id)`                   | Kill a tmux session and its ttyd process              |
+| `execute(id, command)`            | Send a command to a tmux session                      |
+| `capture(id)`                     | Capture current terminal output                       |
+| `streamOutput(id, onData, onEnd)` | Stream the pane's raw output (session recording)      |
+| `startTerminal(id)`               | Start a ttyd web terminal for a session               |
+| `stopTerminal(id)`                | Stop the ttyd process for a session                   |
+| `healthCheck()`                   | Check tmux and ttyd health                            |
+| `getSystemSessions()`             | List all system tmux sessions                         |
+| `getSystemTerminals()`            | List all running ttyd processes                       |
 
 ## Requirements
 
