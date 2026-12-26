@@ -10,6 +10,10 @@
  */
 
 import { readFileSync } from "node:fs";
+import {
+  type OutputStreamHandle,
+  startPipePaneStream,
+} from "./output-stream.js";
 import { Elysia } from "elysia";
 import {
   applyTmuxSessionEnvironment,
@@ -288,6 +292,11 @@ interface SessionProvider {
   // Optional capability & extended capture methods
   getCapabilities?(): SessionProviderCapabilities;
   getScrollback?(sessionId: string, lines: number): Promise<string>;
+  streamOutput?(
+    sessionId: string,
+    onData: (chunk: string) => void,
+    onEnd: (reason: string) => void,
+  ): Promise<OutputStreamHandle>;
   searchOutput?(
     sessionId: string,
     pattern: string,
@@ -1549,6 +1558,26 @@ class TmuxSessionProvider implements SessionProvider {
 
   async capture(sessionId: string): Promise<string> {
     return this.captureOutput(sessionId);
+  }
+
+  /**
+   * The pane's raw output as it is written, for session recording
+   * (BOFF-25792), through `tmux pipe-pane -O` (output only, no keystrokes).
+   */
+  async streamOutput(
+    sessionId: string,
+    onData: (chunk: string) => void,
+    onEnd: (reason: string) => void,
+  ): Promise<OutputStreamHandle> {
+    const session = await this.requireSession(sessionId);
+    const tmuxName = this.getTmuxName(session);
+    this.log.info("Streaming output for a recording", { sessionId });
+    return startPipePaneStream({
+      target: tmuxName,
+      onData,
+      onEnd,
+      tmux: tmuxExecSilent,
+    });
   }
 
   async resize(sessionId: string, cols: number, rows: number): Promise<void> {
