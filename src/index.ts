@@ -239,6 +239,8 @@ interface SystemSessionInfo {
   windows: number;
   attached: boolean;
   createdAt?: string;
+  /** Last terminal input or output (tmux `session_activity`), ISO time (BOFF-35592). */
+  lastActivityAt?: string;
 }
 
 interface SystemTerminalInfo {
@@ -433,6 +435,46 @@ function tmuxExecSilent(args: string[]): boolean {
  * `exec` is injectable so tests can capture the issued commands; it defaults
  * to the real (non-throwing) tmux runner.
  */
+/** `tmux list-sessions -F` format read by `listSystemSessions`. */
+export const TMUX_LIST_SESSIONS_FORMAT =
+  "#{session_id}:#{session_name}:#{session_windows}:#{session_attached}:#{session_created}:#{session_activity}";
+
+/** Seconds since the epoch, as tmux prints them, to an ISO time; undefined when absent or invalid. */
+function tmuxEpochToIso(value: string | undefined): string | undefined {
+  if (!value || !/^\d+$/.test(value)) return undefined;
+  const seconds = Number.parseInt(value, 10);
+  if (!Number.isSafeInteger(seconds) || seconds <= 0) return undefined;
+  return new Date(seconds * 1000).toISOString();
+}
+
+/**
+ * Parses `tmux list-sessions` output in {@link TMUX_LIST_SESSIONS_FORMAT}.
+ *
+ * `lastActivityAt` is tmux's `session_activity`: the last time anything was
+ * typed into or printed by the session. The agent reports it with its
+ * heartbeat so VibeControls can tell a person about a session that has sat
+ * idle for hours while it still counts session time (BOFF-35592). tmux
+ * replaces ":" in session names, so the separator is safe.
+ */
+export function parseTmuxSessionList(raw: string): SystemSessionInfo[] {
+  if (!raw.trim()) return [];
+  return raw
+    .split("\n")
+    .filter((line) => line.trim() !== "")
+    .map((line) => {
+      const [id, name, windows, attached, created, activity] = line.split(":");
+      const lastActivityAt = tmuxEpochToIso(activity);
+      return {
+        id: id ?? "",
+        name: name ?? "",
+        windows: parseInt(windows ?? "0", 10),
+        attached: attached === "1",
+        createdAt: tmuxEpochToIso(created),
+        ...(lastActivityAt ? { lastActivityAt } : {}),
+      };
+    });
+}
+
 export function applyTmuxSessionDefaults(
   sessionName: string,
   exec: (args: string[]) => boolean = tmuxExecSilent,
@@ -1337,26 +1379,11 @@ class TmuxSessionProvider implements SessionProvider {
 
   async listSystemSessions(): Promise<SystemSessionInfo[]> {
     try {
-      const raw = tmuxExec([
-        "list-sessions",
-        "-F",
-        "#{session_id}:#{session_name}:#{session_windows}:#{session_attached}:#{session_created}",
-      ]);
+      const raw = tmuxExec(["list-sessions", "-F", TMUX_LIST_SESSIONS_FORMAT]);
 
       if (!raw) return [];
 
-      return raw.split("\n").map((line) => {
-        const [id, name, windows, attached, created] = line.split(":");
-        return {
-          id: id ?? "",
-          name: name ?? "",
-          windows: parseInt(windows ?? "0", 10),
-          attached: attached === "1",
-          createdAt: created
-            ? new Date(parseInt(created, 10) * 1000).toISOString()
-            : undefined,
-        };
-      });
+      return parseTmuxSessionList(raw);
     } catch {
       // tmux list-sessions fails when there are no sessions
       return [];
